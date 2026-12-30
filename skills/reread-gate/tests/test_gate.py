@@ -64,6 +64,33 @@ class Flow(HookCase):
         self.assertEqual(self.call("Bash", {"command": "cat TODO.md"}).returncode, 0)
         self.assertEqual(self.edit().returncode, 0)
 
+    def test_vanished_extra_is_dropped_while_surviving_extra_stays_required(self):
+        plan = os.path.join(self.dir, "plan.md")
+        keep = os.path.join(self.dir, "keep.md")
+        for path in (plan, keep):
+            open(path, "w").close()
+        self.env["REREAD_GATE_FILES"] = os.pathsep.join(["plan.md", "keep.md"])
+        self.compact()
+        self.read(self.report())
+        os.remove(plan)
+        # Missing plan.md is reconciled and logged, while existing keep.md remains required.
+        blocked = self.edit()
+        self.assertEqual(blocked.returncode, 2)
+        self.assertNotIn(os.path.realpath(plan), blocked.stderr)
+        self.assertIn(os.path.realpath(keep), blocked.stderr)
+        # A failed read of keep.md must still leave it unread.
+        self.call("Bash", {"command": "cat keep.md"}, succeeds=False)
+        self.assertEqual(self.edit().returncode, 2)
+        # Reading keep.md clears the gate.
+        self.assertEqual(self.read(keep).returncode, 0)
+        self.assertEqual(self.edit().returncode, 0)
+        # When the only remaining extra disappears after compaction, the gate clears cleanly.
+        self.env["REREAD_GATE_FILES"] = "keep.md"
+        self.compact()
+        self.read(self.report())
+        os.remove(keep)
+        self.assertEqual(self.edit().returncode, 0)
+
     def test_duplicate_extra_files_are_listed_once_in_order(self):
         plan = os.path.join(self.dir, "plan.md")
         notes = os.path.join(self.dir, "notes.md")

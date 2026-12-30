@@ -23,8 +23,25 @@ STOP = ("reread-gate: this chat was compacted and the reply above was written wi
         "Read the files below now, then correct your reply only if they change it.\n")
 
 
+def _drop_missing_extras(session, marker):
+    """Drop outstanding configured extras that no longer exist on disk, leaving the report and surviving extras."""
+    required = marker.get("required") or []
+    report_file = required[0] if required else None
+    missing = [path for path in marker["unread"] if path != report_file and not os.path.exists(path)]
+    if not missing:
+        return
+    marker["unread"] = [path for path in marker["unread"] if path not in missing]
+    marker["open"] = bool(marker["unread"])
+    session.save(marker)
+    for path in missing:
+        state.log(session.key, f"dropped missing extra: {path}")
+
+
 def check(session, marker, event):
     """Before a tool call: (block message or None, whether to pre-approve the call)."""
+    _drop_missing_extras(session, marker)
+    if not marker["open"]:
+        return None, False
     if read_by(event, marker["required"]):
         _wait_for(session, marker, event)
         # Claude Code asks permission to read outside the project. Pre-approve that for our own reread file only.
@@ -66,6 +83,9 @@ def record(session, marker, event):
 
 def stop(session, marker):
     """Refuse the end of one turn, once per compaction."""
+    _drop_missing_extras(session, marker)
+    if not marker["open"]:
+        return None
     if marker["stop_blocked"]:
         return None
     marker["stop_blocked"] = True
